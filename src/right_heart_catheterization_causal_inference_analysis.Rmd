@@ -123,7 +123,8 @@ right_heart_cat %>%
     )
   ) %>%
   add_p() %>%
-  bold_labels()
+  bold_labels() %>% 
+as_kable()
 ```
 
 ```{r}
