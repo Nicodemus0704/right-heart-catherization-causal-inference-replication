@@ -1,0 +1,275 @@
+---
+title: "Causal Inference in Critical Care: Replicating & Extending Connors et al. (1996)"
+subtitle: "Comparing Doubly Robust Propensity Score Matching (PSM) and Inverse Probability Weighting (IPTW)"
+output:
+  github_document:
+    toc: true
+  html_document:
+    toc: true
+    theme: flatly
+  word_document: default 
+---
+```{r setup,include=FALSE}
+knitr::opts_chunk$set(echo = TRUE,message = FALSE,warning = FALSE,fig.width = 8.5,
+  fig.height = 11,
+  dpi = 300)
+dir.create("results", showWarnings = FALSE)
+```
+##  Overview & Data Provenance
+
+This analysis replicates and extends **Connors et al. (1996)** (*JAMA*, 276(11):889–897), evaluating the effect of Right Heart Catheterization (RHC) within the first 24 hours of ICU admission on 30-day mortality (`N = 5,735`, SUPPORT cohort).
+
+* **Data Source:** Publicly available, de-identified `rhc` dataset hosted by the Vanderbilt University Department of Biostatistics (`https://hbiostat.org`).
+* **Methodology:** To address severe confounding by indication across 50 baseline physiological, laboratory, diagnostic, and comorbidity covariates, we compare 1:1 nearest-neighbor Propensity Score Matching (`caliper = 0.03`) against Inverse Probability of Treatment Weighting (`IPTW-ATT`), pairing both with covariate-adjusted outcome models (**doubly robust estimation**) and `marginaleffects` to report both **Odds Ratios (OR)** and **marginal Risk Ratios (RR)**.
+```{r load-packages}
+library(tidyverse)
+library(MatchIt)
+library(cobalt)
+library(marginaleffects)
+library(gtsummary)
+library(WeightIt)
+
+```
+## load the right heart catheterization dataset
+```{r}
+rm(list=ls())
+rhc <- read_csv("https://hbiostat.org/data/repo/rhc.csv")
+
+```
+## Prepare Dataset
+```{r}
+comorbid_vars <- c(
+  "cardiohx", "chfhx", "dementhx", "psychhx", "chrpulhx", "renalhx",
+  "liverhx", "gibledhx", "malighx", "immunhx", "transhx", "amihx"
+)
+
+
+right_heart_cat <- rhc %>% 
+  mutate(age_cat = cut(age, breaks = c(0, 50, 60, 70, 80, Inf), right = FALSE,
+                  labels = c("<50", "50 to <60", "60 to <70", "70 to <80", ">=80")),
+   disease_cat = factor(case_when(
+      cat1 == "ARF" ~ "ARF",
+      cat1 %in% c("MOSF w/Malignancy", "MOSF w/Sepsis") ~ "MOSF",
+      cat1 == "CHF" ~ "CHF",
+      TRUE ~ "Other"),
+   levels = c("ARF", "MOSF", "CHF", "Other")),
+
+    cancer = factor(ca, levels = c("No", "Yes", "Metastatic"),
+                labels = c("None", "Localized", "Metastatic")),
+   num_comorbid = rowSums(select(., all_of(comorbid_vars))),
+   alb_gL = alb1 * 10) # convert albumin from g/dl to g/L
+
+# Define shared 50-covariates formulas for consistent modelling across estimators
+psm_formula <- treat ~ age + sex + race + edu + income + ninsclas +
+  cat1 + cancer + dnr1 + wtkilo1 +
+  resp + card + neuro + gastr + renal + meta + hema + seps + trauma + ortho +
+  cardiohx + chfhx + dementhx + psychhx + chrpulhx + renalhx + liverhx +
+  gibledhx + malighx + immunhx + transhx + amihx +
+  das2d3pc + aps1 + scoma1 + meanbp1 + wblc1 + hrt1 + resp1 + temp1 +
+  pafi1 + alb1 + hema1 + bili1 + crea1 + sod1 + pot1 + paco21 + ph1 + surv2md1
+
+outcome_formula <- (died_30d ~ treat + age + sex + race + edu + income + ninsclas +
+  cat1 + cancer + dnr1 + wtkilo1 +
+  resp + card + neuro + gastr + renal + meta + hema + seps + trauma + ortho +
+  cardiohx + chfhx + dementhx + psychhx + chrpulhx + renalhx + liverhx +
+  gibledhx + malighx + immunhx + transhx + amihx +
+  das2d3pc + aps1 + scoma1 + meanbp1 + wblc1 + hrt1 + resp1 + temp1 +
+  pafi1 + alb1 + hema1 + bili1 + crea1 + sod1 + pot1 + paco21 + ph1 + surv2md1)
+```
+## Baseline Characteristics (Table 1) & Unadjusted Survival
+```{r table-1}
+right_heart_cat %>% 
+  select(
+    swang1, age_cat, sex, race, disease_cat, cancer, dnr1,
+    aps1, surv2md1, num_comorbid, adld3p, das2d3pc,
+    temp1, hrt1, meanbp1, resp1, wblc1,
+    pafi1, paco21, ph1, crea1, alb_gL, scoma1
+  ) %>%
+  tbl_summary(
+    by = swang1,
+    missing = "no",
+    statistic = list(
+      all_continuous() ~ "{mean} [{p25}, {median}, {p75}]",
+      all_categorical() ~ "{n} ({p}%)"
+    ),
+    digits = list(
+      c(aps1, das2d3pc, hrt1, meanbp1, resp1, pafi1, paco21, alb_gL, scoma1) ~ 0,
+      c(num_comorbid, temp1, wblc1, crea1) ~ 1,
+      c(surv2md1, ph1) ~ 2
+    ),
+    label = list(
+      age_cat      ~ "Age range, y",
+      sex          ~ "Sex",
+      race         ~ "Race",
+      disease_cat  ~ "Primary disease category",
+      cancer           ~ "Cancer",
+      dnr1         ~ "DNR status on day 1",
+      aps1         ~ "APACHE score",
+      surv2md1     ~ "SUPPORT model estimate of 2-mo survival",
+      num_comorbid ~ "No. of comorbid illnesses",
+      adld3p       ~ "ADL (Activities of Daily Living)",
+      das2d3pc     ~ "DASI (Duke Activity Status Index)",
+      temp1        ~ "Temperature, °C",
+      hrt1         ~ "Heart rate, beats/min",
+      meanbp1      ~ "Mean blood pressure, mm Hg",
+      resp1        ~ "Respiratory rate, breaths/min",
+      wblc1        ~ "WBC count",
+      pafi1        ~ "PaO2/FIO2 ratio, mm Hg",
+      paco21       ~ "PaCO2, mm Hg",
+      ph1          ~ "pH",
+      crea1        ~ "Creatinine, mg/dL",
+      alb_gL       ~ "Albumin, g/L",
+      scoma1       ~ "Glasgow Coma Score"
+    )
+  ) %>%
+  add_p() %>%
+  bold_labels()
+```
+
+```{r}
+# Unadjusted 30-day survival summary
+right_heart_cat %>% 
+  group_by(swang1) %>%
+  summarise(
+    n = n(),
+    survived_30d = sum(dth30 == "No"),
+    pct_survived = round(mean(dth30 == "No") * 100, 1))
+```
+
+##  Propensity Score Matching (1:1 Nearest Neighbor, Caliper = 0.03)
+
+```{r psm-analysis}
+# prepare outcome and exposure variable
+rhc_heart_cat <- right_heart_cat %>%
+  mutate(
+    treat = ifelse(swang1 == "RHC", 1, 0),
+    died_30d = ifelse(dth30 == "Yes", 1, 0))
+
+psm_rhc <- matchit(
+   psm_formula,
+  data = rhc_heart_cat,
+  method = "nearest",
+  distance = "glm",
+  caliper = 0.03)
+
+summary(psm_rhc)
+
+love.plot(psm_rhc,binary="std",thresholds = 0.1,title = "Covariate Balance: 1:1 Propensity Score Matching (Caliper = 0.03)") %>% 
+   ggsave(
+    filename = "results/psm_love_plot.png",
+    plot = .,
+    width = 8.5,
+    height = 11.5,
+    dpi = 300,
+    bg = "white"
+  )
+knitr::include_graphics("results/psm_love_plot.png")
+```
+## extract matched data 
+```{r}
+matched_rhc <- match_data(psm_rhc)
+```
+# estimate marginal odds ratio and risk ratio for the treated cohorts
+```{r}
+# Doubly robust weighted outcome regression on matched cohort
+fit_psm <- glm(
+  outcome_formula,
+  data = matched_rhc,
+  weights = weights,
+  family = quasibinomial
+)
+
+```
+
+```{r}
+# Marginal Odds Ratio (ATT) with pair-clustered standard errors
+psm_or <- avg_comparisons(
+  fit_psm,
+  variables = "treat",
+  vcov = ~subclass,
+  newdata = subset(matched_rhc, treat == 1),
+  wts = "weights",
+  comparison = "lnoravg",
+  transform = "exp"
+)
+psm_or
+
+# Marginal Risk Ratio (ATT) with pair-clustered standard errors
+psm_rr <- avg_comparisons(
+  fit_psm,
+  variables = "treat",
+  vcov = ~subclass,
+  newdata = subset(matched_rhc, treat == 1),
+  wts = "weights",
+  comparison = "lnratioavg",
+  transform = "exp"
+)
+psm_rr
+
+# Using 1:1 nearest-neighbor propensity score matching with a 0.03 caliper across 50 baseline demographic, clinical, and physiological covariates, 1,549 patients managed with right heart catheterization were matched to 1,549 comparable control patients. In doubly robust logistic regression with cluster-robust standard errors, right heart catheterization was associated with a 19% higher relative risk of 30-day mortality (Risk Ratio: 1.19, 95% CI: 1.09–1.30; Odds Ratio: 1.31, 95% CI: 1.15–1.49; p < 0.001).
+
+
+
+```
+##  Inverse Probability of Treatment Weighting (IPTW - ATT)
+```{r}
+## estimate the IPW weights
+weighted_att <- weightit(
+  psm_formula,
+  data = rhc_heart_cat,
+  method = "glm",
+  estimand = "ATT"
+)
+
+summary(weighted_att)
+
+summary(weighted_att)
+love.plot(weighted_att,binary="std",thresholds = 0.1,title = "Covariate Balance: Inverse Probability of Treatment Weighting (ATT)") %>% 
+  ggsave(
+  filename = "results/iptw_love_plot.png",
+  plot = .,
+  width = 8.5,
+  height = 11.5,
+  dpi = 300,
+  bg = "white"
+)
+knitr::include_graphics("results/iptw_love_plot.png")
+```
+# estimating  marginal odds ratio and risk ratio for the treated cohort
+```{r}
+# Doubly robust weighted outcome model across full cohort
+fit_ipw_att <- glm(
+  outcome_formula,
+  data = rhc_heart_cat,
+  weights = weighted_att$weights,
+  family = quasibinomial())
+
+# Marginal Odds Ratio (ATT) with HC3 robust standard errors
+iptw_or <- avg_comparisons(
+  fit_ipw_att,
+  variables = "treat",
+  vcov = "HC3",
+  wts = weighted_att$weights,
+  comparison = "lnoravg",
+  transform = "exp"
+)
+iptw_or
+
+# Marginal Risk Ratio (ATT) with HC3 robust standard errors
+iptw_rr <- avg_comparisons(
+  fit_ipw_att,
+  variables = "treat",
+  vcov = "HC3",
+  wts = weighted_att$weights,
+  comparison = "lnratioavg",
+  transform = "exp")
+
+iptw_rr
+
+# Across all N = 5,735 patients, IPTW-ATT achieved |SMD| < 0.10 on every baseline covariate while reducing the Control Effective Sample Size from 3,551 to 820.49 due to high-propensity control weights (max weight 24.49). Doubly robust IPTW-ATT yielded closely aligned estimates: OR = 1.34 (95% CI: 1.17–1.54) and RR = 1.21 (95% CI: 1.10–1.33; p < 0.001).
+```
+
+##  References
+
+1. Connors AF Jr, Speroff T, Dawson NV, et al. The effectiveness of right heart catheterization in the initial care of critically ill patients. SUPPORT Investigators. JAMA. 1996;276(11):889–897. doi:10.1001/jama.1996.03540110043030
+2. Harrell FE Jr. Vanderbilt University Department of Biostatistics Dataset Repository: Right Heart Catheterization Dataset (rhc). Available at: https://hbiostat.org
