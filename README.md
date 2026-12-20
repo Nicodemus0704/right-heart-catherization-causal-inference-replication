@@ -9,16 +9,14 @@ Because clinicians preferentially placed RHC in sicker, hemodynamically unstable
 2. Doubly Robust Inverse Probability of Treatment Weighting (IPTW-ATT): ATT propensity weighting (WeightIt) followed by covariate-adjusted weighted logistic regression with HC3 robust standard errors.
 Additionally, because 30-day mortality in this ICU cohort is high (~31%–38%), Odds Ratios overstate relative risk. Using marginaleffects, this analysis extends Connors' original Odds Ratio framework to estimate marginal Risk Ratios (RR) directly.
 
-Key Results Summary
+### Key Results Summary
 
+| Estimator / Study | Target Estimand | Sample / ESS | Max |SMD| | Odds Ratio (95% CI) | Marginal Risk Ratio (95% CI) |
+| :--- | :---: | :--- | :---: | :---: | :---: |
+| **Connors et al. (1996)** *(Original 1:1 Caliper PSM)* | ATT | 1,008 matched pairs (2,016 pts) | < 0.10 | 1.24 (1.03 – 1.49) | Not reported |
+| **Doubly Robust PSM** *(1:1 Nearest, caliper 0.03)* | ATT | 1,549 matched pairs (3,098 pts) | < 0.10 | 1.31 (1.15 – 1.49) | 1.19 (1.09 – 1.30) |
+| **Doubly Robust IPTW-ATT** *(`WeightIt` + `marginaleffects`, HC3 SE)* | ATT | Treated: 2,184<br>Control ESS: 820.49 *(from 3,551)* | < 0.10 | 1.34 (1.17 – 1.54) | 1.21 (1.10 – 1.33) |
 
-Estimator / Study	Target Estimand	Sample / Effective Sample Size (ESS)	Max |SMD|	Odds Ratio (95% CI)	Marginal Risk Ratio (95% CI)
-Connors et al. (1996) (Original 1:1 Caliper PSM)
-	ATT	1,008 matched pairs (2,016 pts)	< 0.10	1.24 (1.03 – 1.49)	Not reported
-Doubly Robust PSM (1:1 Nearest, Caliper 0.03)
-	ATT	1,549 matched pairs (3,098 pts)	< 0.10	1.31 (1.15 – 1.49)	1.19 (1.09 – 1.30)
-Doubly Robust IPTW-ATT (WeightIt + marginaleffects, HC3 SE)
-	ATT	Treated: 2,184 | Control ESS: 820.49 (from 3,551)	< 0.10	1.34 (1.17 – 1.54)	1.21 (1.10 – 1.33)
 
 
 
