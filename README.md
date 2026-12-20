@@ -11,7 +11,7 @@ Additionally, because 30-day mortality in this ICU cohort is high (~31%–38%), 
 
 ### Key Results Summary
 
-| Estimator / Study | Target Estimand | Sample / ESS | Max |SMD| | Odds Ratio (95% CI) | Marginal Risk Ratio (95% CI) |
+| Estimator / Study | Target Estimand | Sample / ESS | Max \|SMD\| | Odds Ratio (95% CI) | Marginal Risk Ratio (95% CI) |
 | :--- | :---: | :--- | :---: | :---: | :---: |
 | **Connors et al. (1996)** *(Original 1:1 Caliper PSM)* | ATT | 1,008 matched pairs (2,016 pts) | < 0.10 | 1.24 (1.03 – 1.49) | Not reported |
 | **Doubly Robust PSM** *(1:1 Nearest, caliper 0.03)* | ATT | 1,549 matched pairs (3,098 pts) | < 0.10 | 1.31 (1.15 – 1.49) | 1.19 (1.09 – 1.30) |
